@@ -152,6 +152,7 @@ GENRE_FOOD = "Food"
 GENRE_MOVIE = "Movie"
 GENRE_DARSHAN = "Darshan"
 GENRE_KATHA = "Katha"
+GENRE_KIDS = "Kids"
 
 # Every upload from these channels goes in the Podcast row, not only titles that say "podcast".
 PODCAST_ALLOWED_CHANNEL_TITLES = [
@@ -177,6 +178,7 @@ SECTION_FOOD = "Food"
 SECTION_MOVIE = "Movie"
 SECTION_DARSHAN = "Darshan"
 SECTION_KATHA = "Katha"
+SECTION_KIDS = "Kids"
 
 # Section -> Index map (per requested mapping)
 # Mapping: "General" 1, "Podcast" 2, "Jobs" 3, "Politics" 4, "Events" 5, "Civic" 6, "Negative" 7
@@ -196,6 +198,7 @@ SECTION_INDEX = {
     "Movie": 11,
     "Darshan": 12,
     "Katha": 13,
+    "Kids": 14,
 }
 
 # Lessons shorter than this are shorts, ads, or clips, not a taught course.
@@ -312,6 +315,28 @@ KATHA_CHANNEL_IDS = frozenset({
     "UCGQ-nwzfhjFKJBvwv1TE3-Q",  # Sudhanshu Ji Maharaj
 })
 KATHA_MIN_DURATION_SECONDS = 3 * 60
+# Hindi kids cartoons, classic 90s/early-2000s series, and Ramayana.
+KIDS_CHANNEL_IDS = frozenset({
+    "UC9trsD1jCTXXtN3xIOIU8gg",  # WB Kids
+    "UC5LIeUGDHjRARQdmRUGlW9g",  # old hindi cartoons
+    "UCi6X2QM2uyNQA-RMJwDESig",  # Sagar World — Ramayana and Sagar classics
+    "UCK6xa4n_-iJghCFQxexrWQw",  # Ramanand Sagar Official — Ramayana
+    "UC9iBBFfq7L3ipvodSLrU8gQ",  # Shemaroo Kids
+    "UCVnCS77GzTKB2i2FN1yjbTA",  # Hungama Kids
+    "UCA6Vx_EMNsKeTdeZsLEUpjA",  # Cartoon Network India
+    "UCnlAPETqsnTFvjDo0v8yMJw",  # Pogo
+    "UCmYOUJTZiVW72PNdYPFfkDA",  # wowkidz
+})
+# Curated classic series playlists. Episodes stay even when the upload is old.
+KIDS_PLAYLIST_IDS = (
+    "PLckQZM6PG6ql0dIrycjU6lw2nEFGILJoi",  # 90s Cartoon Network shows
+    "PLIzO5nGPxNIp4m_on7LshtoCPaiUmJYth",  # Shaktimaan
+    "PL7kd5bTo_Q1rKEFR6z3O0DPExOF8vKhyU",  # The Jungle Book Hindi (1989)
+    "PLEaaT3oTjHIdDH5DSL-hAOEhe8KGCt93J",  # Small Wonder
+)
+KIDS_MIN_DURATION_SECONDS = 3 * 60
+KIDS_PLAYLIST_MAX_PAGES = 20
+KIDS_CUTOFF = datetime(1990, 1, 1, tzinfo=timezone.utc)
 # National shows that belong on the Podcast tab, not in the CG/MP news rails.
 PODCAST_CHANNEL_IDS = frozenset({
     "UCzwCEE_PchiBULMnAJqhGVg",  # Raj Shamani
@@ -322,7 +347,7 @@ PODCAST_CHANNEL_IDS = frozenset({
 PODCAST_MIN_DURATION_SECONDS = 3 * 60
 NON_NEWS_CHANNEL_IDS = (
     EDUCATION_CHANNEL_IDS | VLOG_CHANNEL_IDS | FOOD_CHANNEL_IDS | MOVIE_CHANNEL_IDS
-    | DARSHAN_CHANNEL_IDS | KATHA_CHANNEL_IDS | PODCAST_CHANNEL_IDS
+    | DARSHAN_CHANNEL_IDS | KATHA_CHANNEL_IDS | KIDS_CHANNEL_IDS | PODCAST_CHANNEL_IDS
 )
 VLOG_MIN_DURATION_SECONDS = 3 * 60
 FOOD_MIN_DURATION_SECONDS = 3 * 60
@@ -602,10 +627,10 @@ def _is_podcast_video(title: str, description: str = "", channel_title: str = ""
 def catalog_genre(video: Dict) -> Optional[str]:
     """The private tab for this video, or None when it is ordinary news.
 
-    Education, Vlog, Food, Movie, Darshan, and Katha never appear on another tab or in All.
+    Education, Vlog, Food, Movie, Darshan, Katha, and Kids never appear on another tab or in All.
     """
     genre = video.get("genre") or ""
-    if genre in (GENRE_EDUCATION, GENRE_VLOG, GENRE_FOOD, GENRE_MOVIE, GENRE_DARSHAN, GENRE_KATHA):
+    if genre in (GENRE_EDUCATION, GENRE_VLOG, GENRE_FOOD, GENRE_MOVIE, GENRE_DARSHAN, GENRE_KATHA, GENRE_KIDS):
         return genre
     channel_id = video.get("channelId") or ""
     if channel_id in EDUCATION_CHANNEL_IDS:
@@ -620,13 +645,15 @@ def catalog_genre(video: Dict) -> Optional[str]:
         return GENRE_DARSHAN
     if channel_id in KATHA_CHANNEL_IDS:
         return GENRE_KATHA
+    if channel_id in KIDS_CHANNEL_IDS or video.get("kidsPlaylistId") in KIDS_PLAYLIST_IDS:
+        return GENRE_KIDS
     if channel_id in PODCAST_CHANNEL_IDS:
         return GENRE_PODCAST
     return None
 
 
 def is_catalog_video(video: Dict) -> bool:
-    """True when the video is reserved for Education, Vlog, Food, Movie, Darshan, or Katha."""
+    """True when the video is reserved for a private catalog tab."""
     return catalog_genre(video) is not None
 
 
@@ -725,6 +752,26 @@ def darshan_live_ok(video: Dict) -> bool:
     return (video.get("videoType") or "").strip().upper() == VIDEO_TYPE_LIVE
 
 
+def kids_ok(video: Dict) -> bool:
+    """A kids cartoon, classic series episode, or Ramayana talk. Shorts stay out."""
+    channel_id = video.get("channelId") or ""
+    playlist_id = video.get("kidsPlaylistId") or ""
+    from_kids_source = (
+        channel_id in KIDS_CHANNEL_IDS
+        or playlist_id in KIDS_PLAYLIST_IDS
+        or (video.get("genre") or "") == GENRE_KIDS
+    )
+    if not from_kids_source:
+        return False
+    video_type = (video.get("videoType") or "").strip().upper()
+    if video_type == VIDEO_TYPE_SCHEDULED:
+        return False
+    if video_type == VIDEO_TYPE_LIVE:
+        return True
+    duration = video.get("durationSeconds")
+    return isinstance(duration, int) and duration >= KIDS_MIN_DURATION_SECONDS
+
+
 def education_retention_cutoff(now: Optional[datetime] = None) -> datetime:
     """Start of the six-month window. Lessons older than this are dropped."""
     now = now or datetime.now(timezone.utc)
@@ -769,13 +816,15 @@ def merge_catalog_videos(
     genre: str,
     now: Optional[datetime] = None,
     accept=None,
+    cutoff: Optional[datetime] = None,
 ) -> List[Dict]:
-    """Keep one copy of each catalog video published inside the last six months.
+    """Keep one copy of each catalog video inside the retention window.
 
     A freshly fetched copy replaces the saved copy of the same video.
     Saved videos that no longer pass the tab's rule are dropped.
     """
-    cutoff = education_retention_cutoff(now)
+    if cutoff is None:
+        cutoff = education_retention_cutoff(now)
     by_id: Dict[str, Dict] = {}
     for video in list(saved) + list(fresh):
         video_id = video.get("videoId")
@@ -1704,7 +1753,7 @@ def apply_negative_context(genre: str, scores: Dict[str, float]) -> str:
     """
     if genre in ("Crime", "Traffic"):
         return GENRE_NEGATIVE
-    if genre in (GENRE_PODCAST, GENRE_LIVE, GENRE_SCHEDULED, GENRE_NEGATIVE, GENRE_EDUCATION, GENRE_VLOG, GENRE_FOOD, GENRE_MOVIE, GENRE_DARSHAN, GENRE_KATHA):
+    if genre in (GENRE_PODCAST, GENRE_LIVE, GENRE_SCHEDULED, GENRE_NEGATIVE, GENRE_EDUCATION, GENRE_VLOG, GENRE_FOOD, GENRE_MOVIE, GENRE_DARSHAN, GENRE_KATHA, GENRE_KIDS):
         return genre
     negative = scores.get(GENRE_NEGATIVE, 0.0)
     best_other = max((value for name, value in scores.items() if name != GENRE_NEGATIVE), default=0.0)
@@ -1820,17 +1869,18 @@ _api_calls = {"playlistItems": 0, "videos": 0}
 DARSHAN_PAGE_SIZE = 10
 
 
-def list_channel_uploads(
-    channel_id: str,
+def list_playlist_uploads(
+    playlist_id: str,
     *,
     cutoff: Optional[datetime] = None,
     page_size: int = MAX_RESULTS,
     max_pages: int = 1,
+    default_channel_id: str = "",
+    stop_on_cutoff: bool = True,
 ) -> List[Dict]:
-    """Read a channel's uploads playlist. This does not call the videos endpoint."""
+    """Read one playlist page by page. This does not call the videos endpoint."""
     if cutoff is None:
         cutoff = datetime.now(timezone.utc) - timedelta(hours=LAST_HOURS_FILTER)
-    playlist_id = "UU" + channel_id[2:] if channel_id.startswith("UC") else channel_id
 
     items: List[Dict] = []
     page_token = ""
@@ -1842,24 +1892,25 @@ def list_channel_uploads(
         }
         if page_token:
             params["pageToken"] = page_token
-        data = _youtube_get(YOUTUBE_PLAYLIST_URL, params, f"channel {channel_id}")
+        data = _youtube_get(YOUTUBE_PLAYLIST_URL, params, f"playlist {playlist_id}")
         if not data:
             break
         page_items = data.get("items") or []
         items.extend(page_items)
         page_token = data.get("nextPageToken") or ""
         reached_cutoff = False
-        for item in page_items:
-            content = item.get("contentDetails") or {}
-            snippet = item.get("snippet") or {}
-            published_at = content.get("videoPublishedAt") or snippet.get("publishedAt") or ""
-            try:
-                published_dt = datetime.fromisoformat(published_at.replace("Z", "+00:00"))
-            except ValueError:
-                continue
-            if published_dt < cutoff:
-                reached_cutoff = True
-                break
+        if stop_on_cutoff:
+            for item in page_items:
+                content = item.get("contentDetails") or {}
+                snippet = item.get("snippet") or {}
+                published_at = content.get("videoPublishedAt") or snippet.get("publishedAt") or ""
+                try:
+                    published_dt = datetime.fromisoformat(published_at.replace("Z", "+00:00"))
+                except ValueError:
+                    continue
+                if published_dt < cutoff:
+                    reached_cutoff = True
+                    break
         if reached_cutoff or not page_token:
             break
 
@@ -1881,7 +1932,7 @@ def list_channel_uploads(
             "videoId": video_id,
             "title": snippet.get("title"),
             "description": snippet.get("description"),
-            "channelId": snippet.get("channelId") or channel_id,
+            "channelId": snippet.get("channelId") or default_channel_id,
             "channelTitle": snippet.get("channelTitle"),
             "publishedAt": published_at,
             "thumbnail": (snippet.get("thumbnails") or {}).get("high", {}).get("url"),
@@ -1892,6 +1943,25 @@ def list_channel_uploads(
             "videoType": VIDEO_TYPE_UNKNOWN,
         })
     return videos
+
+
+def list_channel_uploads(
+    channel_id: str,
+    *,
+    cutoff: Optional[datetime] = None,
+    page_size: int = MAX_RESULTS,
+    max_pages: int = 1,
+) -> List[Dict]:
+    """Read a channel's uploads playlist. This does not call the videos endpoint."""
+    playlist_id = "UU" + channel_id[2:] if channel_id.startswith("UC") else channel_id
+    return list_playlist_uploads(
+        playlist_id,
+        cutoff=cutoff,
+        page_size=page_size,
+        max_pages=max_pages,
+        default_channel_id=channel_id,
+        stop_on_cutoff=True,
+    )
 
 
 def load_saved_video_facts(path: str = OUTPUT_FILE_NAME) -> Dict[str, Dict]:
@@ -2506,12 +2576,19 @@ def _take_live_only(feed: List[Dict], genre: str, extra: Optional[List[Dict]], a
     return remaining, list(by_id.values())
 
 
-def _take_private(feed: List[Dict], genre: str, extra: Optional[List[Dict]]) -> tuple:
+def _take_private(
+    feed: List[Dict],
+    genre: str,
+    extra: Optional[List[Dict]],
+    *,
+    accept=None,
+    cutoff: Optional[datetime] = None,
+) -> tuple:
     """Pull one private genre out of the news feed and merge the saved copy."""
     owned = [video for video in feed if catalog_genre(video) == genre]
     remaining = [video for video in feed if catalog_genre(video) != genre]
     owned.extend(extra or [])
-    return remaining, merge_catalog_videos(owned, [], genre)
+    return remaining, merge_catalog_videos(owned, [], genre, accept=accept, cutoff=cutoff)
 
 
 def generate_ott_json(
@@ -2525,6 +2602,7 @@ def generate_ott_json(
     darshan_videos: Optional[List[Dict]] = None,
     katha_videos: Optional[List[Dict]] = None,
     podcast_videos: Optional[List[Dict]] = None,
+    kids_videos: Optional[List[Dict]] = None,
 ) -> Dict:
     """Generate OTT-style JSON feed."""
     _log_city(
@@ -2536,10 +2614,11 @@ def generate_ott_json(
     feed, food_only = _take_private(feed, GENRE_FOOD, food_videos)
     feed, movie_only = _take_private(feed, GENRE_MOVIE, movie_videos)
     feed, darshan_only = _take_live_only(feed, GENRE_DARSHAN, darshan_videos, darshan_live_ok)
-    feed, katha_only = _take_private(feed, GENRE_KATHA, katha_videos)
-    katha_only = [video for video in katha_only if katha_ok(video)]
-    feed, podcast_owned = _take_private(feed, GENRE_PODCAST, podcast_videos)
-    podcast_owned = [video for video in podcast_owned if podcast_channel_ok(video)]
+    feed, katha_only = _take_private(feed, GENRE_KATHA, katha_videos, accept=katha_ok)
+    feed, kids_only = _take_private(
+        feed, GENRE_KIDS, kids_videos, accept=kids_ok, cutoff=KIDS_CUTOFF,
+    )
+    feed, podcast_owned = _take_private(feed, GENRE_PODCAST, podcast_videos, accept=podcast_channel_ok)
     feed = filter_to_cg_mp_news(feed)
     city_section = None
     city = resolve_city_from_ip(request_ip, ip_lookup_url)
@@ -2597,6 +2676,7 @@ def generate_ott_json(
         (SECTION_MOVIE, movie_only),
         (SECTION_DARSHAN, darshan_only),
         (SECTION_KATHA, katha_only),
+        (SECTION_KIDS, kids_only),
     ):
         if owned:
             sections.append(_private_section(section_name, owned))
@@ -2657,24 +2737,42 @@ def main():
         print(f"Listing uploads from {len(news_channels)} news channels and the private tabs...")
         news_listed = _list_channels(news_channels, news_cutoff, MAX_RESULTS, lambda _channel: 1)
         catalog_specs = (
-            (EDUCATION_CHANNELS, SECTION_EDUCATION, GENRE_EDUCATION, education_lesson_ok),
-            (VLOG_CHANNEL_IDS, SECTION_VLOG, GENRE_VLOG, vlog_ok),
-            (FOOD_CHANNEL_IDS, SECTION_FOOD, GENRE_FOOD, food_vlog_ok),
-            (MOVIE_CHANNEL_IDS, SECTION_MOVIE, GENRE_MOVIE, free_u_movie_ok),
-            (KATHA_CHANNEL_IDS, SECTION_KATHA, GENRE_KATHA, katha_ok),
-            (PODCAST_CHANNEL_IDS, SECTION_PODCAST, GENRE_PODCAST, podcast_channel_ok),
+            (EDUCATION_CHANNELS, SECTION_EDUCATION, GENRE_EDUCATION, education_lesson_ok, catalog_cutoff),
+            (VLOG_CHANNEL_IDS, SECTION_VLOG, GENRE_VLOG, vlog_ok, catalog_cutoff),
+            (FOOD_CHANNEL_IDS, SECTION_FOOD, GENRE_FOOD, food_vlog_ok, catalog_cutoff),
+            (MOVIE_CHANNEL_IDS, SECTION_MOVIE, GENRE_MOVIE, free_u_movie_ok, catalog_cutoff),
+            (KATHA_CHANNEL_IDS, SECTION_KATHA, GENRE_KATHA, katha_ok, catalog_cutoff),
+            (PODCAST_CHANNEL_IDS, SECTION_PODCAST, GENRE_PODCAST, podcast_channel_ok, catalog_cutoff),
+            (KIDS_CHANNEL_IDS, SECTION_KIDS, GENRE_KIDS, kids_ok, KIDS_CUTOFF),
         )
         catalog_listed = {}
         catalog_known_ids = {}
-        for channels, section_name, genre, _accept in catalog_specs:
+        for channels, section_name, genre, _accept, list_cutoff in catalog_specs:
             known_channels, known_ids = _saved_channel_and_video_ids(section_name, genre)
             catalog_known_ids[genre] = known_ids
             catalog_listed[genre] = _list_channels(
                 channels,
-                catalog_cutoff,
+                list_cutoff,
                 EDUCATION_PLAYLIST_PAGE_SIZE,
                 lambda channel_id, known=known_channels: catalog_playlist_pages(channel_id, known),
             )
+        # Classic kids series from curated playlists. Walk the full playlist once.
+        kids_playlist_listed: List[Dict] = []
+        known_kids_ids = catalog_known_ids.get(GENRE_KIDS, set())
+        for playlist_id in KIDS_PLAYLIST_IDS:
+            found = list_playlist_uploads(
+                playlist_id,
+                cutoff=KIDS_CUTOFF,
+                page_size=EDUCATION_PLAYLIST_PAGE_SIZE,
+                max_pages=KIDS_PLAYLIST_MAX_PAGES,
+                stop_on_cutoff=False,
+            )
+            for video in found:
+                video["kidsPlaylistId"] = playlist_id
+                video["genre"] = GENRE_KIDS
+            kids_playlist_listed.extend(found)
+            print(f"[Kids] playlist {playlist_id}: listed {len(found)}")
+        catalog_listed[GENRE_KIDS] = list(catalog_listed.get(GENRE_KIDS) or []) + kids_playlist_listed
         darshan_listed = _list_channels(
             DARSHAN_CHANNEL_IDS,
             datetime(2005, 1, 1, tzinfo=timezone.utc),
@@ -2685,7 +2783,7 @@ def main():
         saved_facts = load_saved_video_facts()
         needs_details = videos_needing_details(news_listed, saved_facts)
         needs_details.extend(darshan_listed)
-        for _channels, _section_name, genre, _accept in catalog_specs:
+        for _channels, _section_name, genre, _accept, _list_cutoff in catalog_specs:
             known_ids = catalog_known_ids[genre]
             needs_details.extend(
                 video for video in catalog_listed[genre]
@@ -2735,6 +2833,13 @@ def main():
             load_saved_catalog_videos(SECTION_PODCAST, GENRE_PODCAST),
             _fresh_catalog(GENRE_PODCAST, podcast_channel_ok), GENRE_PODCAST, accept=podcast_channel_ok,
         )
+        kids_videos = merge_catalog_videos(
+            load_saved_catalog_videos(SECTION_KIDS, GENRE_KIDS),
+            _fresh_catalog(GENRE_KIDS, kids_ok),
+            GENRE_KIDS,
+            accept=kids_ok,
+            cutoff=KIDS_CUTOFF,
+        )
         darshan_videos = []
         for video in darshan_listed:
             video["genre"] = GENRE_DARSHAN
@@ -2743,7 +2848,8 @@ def main():
         print(
             f"[Vlog] {len(vlog_videos)} [Food] {len(food_videos)} "
             f"[Movie] {len(movie_videos)} [Darshan] {len(darshan_videos)} "
-            f"[Katha] {len(katha_videos)} [Podcast channels] {len(podcast_videos)}"
+            f"[Katha] {len(katha_videos)} [Podcast channels] {len(podcast_videos)} "
+            f"[Kids] {len(kids_videos)}"
         )
         request_ip = os.environ.get(ENV_REQUEST_IP, "").strip()
         ip_lookup_url = os.environ.get(ENV_IP_LOOKUP_URL, "").strip()
@@ -2762,6 +2868,7 @@ def main():
             darshan_videos=darshan_videos,
             katha_videos=katha_videos,
             podcast_videos=podcast_videos,
+            kids_videos=kids_videos,
         )
         print(f"Fetched {len(feed)} news videos")
         

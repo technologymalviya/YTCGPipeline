@@ -310,6 +310,51 @@ def test_katha_stays_on_its_tab():
     assert "k3" not in encoded
 
 
+def test_kids_tab_keeps_cartoons_and_ramayana():
+    import cluster_api
+
+    wb = "UC9trsD1jCTXXtN3xIOIU8gg"
+    cartoon = _feed_video(
+        "kid1", "Tom and Jerry Hindi", channelId=wb, channelTitle="WB Kids", durationSeconds=600,
+    )
+    short = _feed_video(
+        "kid2", "Clip", channelId=wb, durationSeconds=20,
+    )
+    ramayan = _feed_video(
+        "kid3", "Ramayan Episode 1", channelId="UCi6X2QM2uyNQA-RMJwDESig",
+        channelTitle="Sagar World", durationSeconds=2400, publishedAt="1995-01-01T00:00:00Z",
+    )
+    playlist_ep = _feed_video(
+        "kid4", "Shaktimaan Episode", channelId="UCrandomUploader",
+        kidsPlaylistId="PLIzO5nGPxNIp4m_on7LshtoCPaiUmJYth", durationSeconds=1200,
+        publishedAt="2001-05-01T00:00:00Z",
+    )
+    news = _feed_video("n8", "रायपुर में बैठक")
+    assert gj.kids_ok(cartoon)
+    assert gj.kids_ok(ramayan)
+    assert gj.kids_ok(playlist_ep)
+    assert not gj.kids_ok(short)
+    out = gj.generate_ott_json(
+        [news, cartoon, short],
+        kids_videos=[cartoon, short, ramayan, playlist_ep],
+    )
+    by_section = {
+        section["section"]: [item["videoId"] for item in section["items"]]
+        for section in out["sections"]
+    }
+    assert set(by_section["Kids"]) == {"kid1", "kid3", "kid4"}
+    assert out["sections"][-1]["sectionIndex"] == 14
+    for name, video_ids in by_section.items():
+        if name == "Kids":
+            continue
+        assert "kid1" not in video_ids
+        assert "kid3" not in video_ids
+        assert "kid4" not in video_ids
+    encoded = json.dumps(cluster_api.extract_clusters(out))
+    assert "kid1" not in encoded
+    assert "kid3" not in encoded
+
+
 def test_named_podcast_channels_stay_out_of_the_news_tabs():
     import cluster_api
 
